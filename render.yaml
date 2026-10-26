@@ -14,8 +14,6 @@ services:
         sync: false
       - key: JWT_EXPIRATION_MS
         value: 86400000
-      - key: PORT
-        value: 8080
 
   - type: postgresql
     name: quickvend-db
