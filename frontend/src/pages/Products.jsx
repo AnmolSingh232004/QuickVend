@@ -1,193 +1,356 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { fetchProducts, fetchCategories } from '../store/slices/productSlice';
-import { addToWishlist, removeFromWishlist, fetchWishlist } from '../store/slices/wishlistSlice';
+import ProductCard from '../components/ProductCard';
+import EmptyState from '../components/EmptyState';
+import Icon from '../components/Icons';
+import { ProductSkeleton } from '../components/Spinner';
+
+const PAGE_SIZE = 12;
+const GRID = 'grid grid-cols-1 gap-4 min-[400px]:grid-cols-2 sm:gap-6 lg:grid-cols-3';
+const SORTS = [
+  { value: 'name', label: 'Name: A to Z' },
+  { value: 'price_asc', label: 'Price: Low to High' },
+  { value: 'price_desc', label: 'Price: High to Low' },
+  { value: 'newest', label: 'Newest first' },
+];
+const SORT_VALUES = new Set(SORTS.map((option) => option.value));
+
+function buildApiParams(queryString) {
+  const params = new URLSearchParams(queryString);
+  const page = Math.max(0, parseInt(params.get('page') || '0', 10) || 0);
+  const sort = SORT_VALUES.has(params.get('sort')) ? params.get('sort') : 'name';
+  const apiParams = { page, size: PAGE_SIZE, sort };
+  ['search', 'categoryId', 'minPrice', 'maxPrice'].forEach((key) => {
+    const value = params.get(key);
+    if (value) apiParams[key] = value;
+  });
+  return apiParams;
+}
+
+function pageNumbers(totalPages, currentPage) {
+  const pages = [];
+  for (let page = 0; page < totalPages; page += 1) {
+    if (page === 0 || page === totalPages - 1 || Math.abs(page - currentPage) <= 1) {
+      pages.push(page);
+    } else if (pages[pages.length - 1] !== 'ellipsis') {
+      pages.push('ellipsis');
+    }
+  }
+  return pages;
+}
 
 export default function Products() {
   const dispatch = useDispatch();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { products, categories, loading, totalPages, currentPage } = useSelector((s) => s.products);
-  const { items: wishlistItems } = useSelector((s) => s.wishlist);
-  const { token } = useSelector((s) => s.auth);
+  const { products, categories, loading, loaded, error, totalPages, currentPage, totalElements } = useSelector(
+    (s) => s.products
+  );
+  const [showFilters, setShowFilters] = useState(false);
 
-  const [search, setSearch] = useState(searchParams.get('search') || '');
-  const [categoryId, setCategoryId] = useState(searchParams.get('categoryId') || '');
-  const [minPrice, setMinPrice] = useState(searchParams.get('minPrice') || '');
-  const [maxPrice, setMaxPrice] = useState(searchParams.get('maxPrice') || '');
-  const [sort, setSort] = useState(searchParams.get('sort') || 'name');
-  const [page, setPage] = useState(parseInt(searchParams.get('page') || '0'));
-
-  const wishlistIds = new Set(wishlistItems.map((i) => i.productId));
-
-  const buildParams = useCallback(() => {
-    const params = { page, size: 12, sort };
-    if (search) params.search = search;
-    if (categoryId) params.categoryId = categoryId;
-    if (minPrice) params.minPrice = minPrice;
-    if (maxPrice) params.maxPrice = maxPrice;
-    return params;
-  }, [search, categoryId, minPrice, maxPrice, sort, page]);
+  const queryString = searchParams.toString();
+  const search = searchParams.get('search') || '';
+  const categoryId = searchParams.get('categoryId') || '';
+  const minPrice = searchParams.get('minPrice') || '';
+  const maxPrice = searchParams.get('maxPrice') || '';
+  const sort = SORT_VALUES.has(searchParams.get('sort')) ? searchParams.get('sort') : 'name';
+  const hasFilters = Boolean(search || categoryId || minPrice || maxPrice || sort !== 'name');
+  const activeCategory = categories.find((category) => String(category.id) === categoryId);
 
   useEffect(() => {
-    dispatch(fetchProducts(buildParams()));
+    dispatch(fetchProducts(buildApiParams(queryString)));
+  }, [dispatch, queryString]);
+
+  useEffect(() => {
     dispatch(fetchCategories());
-    if (token) dispatch(fetchWishlist());
-  }, [dispatch, buildParams, token]);
+  }, [dispatch]);
 
-  const handleSearch = (e) => {
-    e.preventDefault();
-    setPage(0);
-    const params = { page: 0, size: 12, sort };
-    if (search) params.search = search;
-    if (categoryId) params.categoryId = categoryId;
-    if (minPrice) params.minPrice = minPrice;
-    if (maxPrice) params.maxPrice = maxPrice;
-    setSearchParams({ search, categoryId, minPrice, maxPrice, sort });
-    dispatch(fetchProducts(params));
+  const updateParams = (patch, { resetPage = true } = {}) => {
+    const next = new URLSearchParams(searchParams);
+    Object.entries(patch).forEach(([key, value]) => {
+      if (value === '' || value === null || value === undefined) next.delete(key);
+      else next.set(key, String(value));
+    });
+    if (resetPage && !('page' in patch)) next.delete('page');
+    setSearchParams(next);
   };
 
-  const handleFilter = (field, value) => {
-    if (field === 'categoryId') setCategoryId(value);
-    else if (field === 'minPrice') setMinPrice(value);
-    else if (field === 'maxPrice') setMaxPrice(value);
-    else if (field === 'sort') setSort(value);
-    setPage(0);
-    const params = { page: 0, size: 12, sort: field === 'sort' ? value : sort };
-    if (search) params.search = search;
-    if (field === 'categoryId' ? value : categoryId) params.categoryId = field === 'categoryId' ? value : categoryId;
-    if (field === 'minPrice' ? value : minPrice) params.minPrice = field === 'minPrice' ? value : minPrice;
-    if (field === 'maxPrice' ? value : maxPrice) params.maxPrice = field === 'maxPrice' ? value : maxPrice;
-    setSearchParams(Object.fromEntries(Object.entries({ search, categoryId: params.categoryId || '', minPrice: params.minPrice || '', maxPrice: params.maxPrice || '', sort: params.sort }).filter(([_, v]) => v)));
-    dispatch(fetchProducts(params));
+  const clearFilters = () => setSearchParams({});
+
+  const handleSearch = (event) => {
+    event.preventDefault();
+    const value = String(new FormData(event.currentTarget).get('search') || '').trim();
+    updateParams({ search: value });
   };
 
-  const goToPage = (p) => {
-    setPage(p);
-    dispatch(fetchProducts({ ...buildParams(), page: p, size: 12 }));
+  const handlePrice = (event) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const min = String(data.get('minPrice') || '').trim();
+    const max = String(data.get('maxPrice') || '').trim();
+    updateParams({ minPrice: min, maxPrice: max });
   };
 
-  const toggleWishlist = (e, productId) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (wishlistIds.has(productId)) {
-      dispatch(removeFromWishlist(productId));
-    } else {
-      dispatch(addToWishlist(productId));
-    }
+  const goToPage = (page) => {
+    updateParams({ page: page === 0 ? '' : page }, { resetPage: false });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  return (
-    <div>
-      <div className="flex flex-col gap-4 mb-6">
-        <form onSubmit={handleSearch} className="flex gap-2">
-          <input type="text" placeholder="Search products..." value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="flex-1 border rounded-lg px-3 py-2 dark:bg-gray-800 dark:border-gray-600 dark:text-gray-100" />
-          <button type="submit" className="bg-indigo-600 text-white px-4 py-2 rounded-lg hover:bg-indigo-700">
-            Search
+  const showSkeleton = loading || (!loaded && !error);
+  const filtersBody = (
+    <>
+      <div className="card p-4">
+        <h2 className="text-sm font-bold">Categories</h2>
+        <div className="mt-3 space-y-1">
+          <button
+            type="button"
+            onClick={() => updateParams({ categoryId: '' })}
+            aria-pressed={!categoryId}
+            className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm font-medium transition ${
+              !categoryId
+                ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
+                : 'text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800/60'
+            }`}
+          >
+            All categories
+            {!categoryId && <Icon name="check" size={15} />}
           </button>
-        </form>
-
-        <div className="flex gap-4 flex-wrap items-center">
-          <select value={categoryId} onChange={(e) => handleFilter('categoryId', e.target.value)}
-            className="border rounded-lg px-3 py-2 text-sm dark:bg-gray-800 dark:border-gray-600 dark:text-gray-100">
-            <option value="">All Categories</option>
-            {categories.map((cat) => (
-              <option key={cat.id} value={cat.id}>{cat.name}</option>
-            ))}
-          </select>
-          <select value={sort} onChange={(e) => handleFilter('sort', e.target.value)}
-            className="border rounded-lg px-3 py-2 text-sm dark:bg-gray-800 dark:border-gray-600 dark:text-gray-100">
-            <option value="name">Name A-Z</option>
-            <option value="price_asc">Price: Low to High</option>
-            <option value="price_desc">Price: High to Low</option>
-            <option value="newest">Newest First</option>
-          </select>
-          <input type="number" placeholder="Min $" value={minPrice}
-            onChange={(e) => setMinPrice(e.target.value)}
-            onBlur={() => handleFilter('minPrice', minPrice)}
-            className="w-24 border rounded-lg px-3 py-2 text-sm dark:bg-gray-800 dark:border-gray-600 dark:text-gray-100" />
-          <input type="number" placeholder="Max $" value={maxPrice}
-            onChange={(e) => setMaxPrice(e.target.value)}
-            onBlur={() => handleFilter('maxPrice', maxPrice)}
-            className="w-24 border rounded-lg px-3 py-2 text-sm dark:bg-gray-800 dark:border-gray-600 dark:text-gray-100" />
+          {categories.map((category) => {
+            const active = categoryId === String(category.id);
+            return (
+              <button
+                key={category.id}
+                type="button"
+                onClick={() => updateParams({ categoryId: category.id })}
+                aria-pressed={active}
+                className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium transition ${
+                  active
+                    ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
+                    : 'text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800/60'
+                }`}
+              >
+                <span className="truncate">{category.name}</span>
+                {active && <Icon name="check" size={15} className="shrink-0" />}
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {loading ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
-          {[...Array(8)].map((_, i) => (
-            <div key={i} className="bg-white dark:bg-gray-800 rounded-lg shadow-sm border dark:border-gray-700 p-4 animate-pulse">
-              <div className="h-40 bg-gray-200 dark:bg-gray-700 rounded mb-3" />
-              <div className="h-4 bg-gray-200 dark:bg-gray-700 rounded w-3/4 mb-2" />
-              <div className="h-3 bg-gray-200 dark:bg-gray-700 rounded w-1/2 mb-2" />
-              <div className="h-5 bg-gray-200 dark:bg-gray-700 rounded w-1/4" />
+      <div className="card p-4">
+        <h2 className="text-sm font-bold">Price range</h2>
+        <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">Enter amounts in ₹</p>
+        <form key={`${minPrice}:${maxPrice}`} onSubmit={handlePrice} className="mt-3 space-y-3">
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label htmlFor="min-price" className="label text-xs">Min</label>
+              <input
+                id="min-price"
+                name="minPrice"
+                type="number"
+                min="0"
+                step="0.01"
+                defaultValue={minPrice}
+                placeholder="0"
+                className="input px-3 py-2"
+              />
             </div>
-          ))}
-        </div>
-      ) : products.length === 0 ? (
-        <p className="text-gray-500 dark:text-gray-400 text-center py-10">No products found.</p>
-      ) : (
-        <>
-          <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">{totalPages > 0 ? `Page ${currentPage + 1} of ${totalPages}` : ''}</p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
-            {products.map((product) => (
-              <div key={product.id} className="relative">
-                <Link to={`/products/${product.id}`}
-                  className="block bg-white dark:bg-gray-800 rounded-lg shadow-sm border dark:border-gray-700 hover:shadow-md transition p-4">
-                  {product.stockQuantity > 0 && product.stockQuantity <= 5 && (
-                    <span className="absolute top-2 left-2 bg-orange-500 text-white text-xs px-2 py-0.5 rounded-full z-10">
-                      Only {product.stockQuantity} left!
-                    </span>
-                  )}
-                  <div className="h-40 bg-gray-100 dark:bg-gray-700 rounded mb-3 flex items-center justify-center text-gray-400">
-                    {product.imageUrl ? (
-                      <img src={product.imageUrl} alt={product.name} className="h-full w-full object-cover rounded" />
-                    ) : (
-                      <span>No Image</span>
-                    )}
-                  </div>
-                  <h3 className="font-medium text-gray-900 dark:text-gray-100 truncate">{product.name}</h3>
-                  <p className="text-sm text-gray-500 dark:text-gray-400">{product.categoryName}</p>
-                  <p className="text-indigo-600 font-bold mt-1">${product.price}</p>
-                </Link>
-                {token && (
-                  <button onClick={(e) => toggleWishlist(e, product.id)}
-                    className="absolute top-2 right-2 text-2xl drop-shadow-sm hover:scale-110 transition"
-                    title={wishlistIds.has(product.id) ? 'Remove from wishlist' : 'Add to wishlist'}>
-                    {wishlistIds.has(product.id) ? '❤️' : '🤍'}
-                  </button>
-                )}
+            <div>
+              <label htmlFor="max-price" className="label text-xs">Max</label>
+              <input
+                id="max-price"
+                name="maxPrice"
+                type="number"
+                min="0"
+                step="0.01"
+                defaultValue={maxPrice}
+                placeholder="Any"
+                className="input px-3 py-2"
+              />
+            </div>
+          </div>
+          <button type="submit" className="btn btn-secondary w-full py-2 text-xs">
+            Apply price range
+          </button>
+        </form>
+      </div>
+    </>
+  );
+
+  return (
+    <div>
+      <div className="mb-6">
+        <p className="text-xs font-bold uppercase tracking-[0.18em] text-indigo-600 dark:text-indigo-400">Catalogue</p>
+        <h1 className="mt-1 text-2xl font-bold tracking-tight sm:text-3xl">
+          {activeCategory ? activeCategory.name : 'All products'}
+        </h1>
+        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+          Search, filter by category or price, and sort to find what you need.
+        </p>
+      </div>
+
+      <div className="grid gap-8 lg:grid-cols-[240px_1fr]">
+        <aside className="space-y-4">
+          <button
+            type="button"
+            onClick={() => setShowFilters((open) => !open)}
+            className="btn btn-secondary w-full justify-between lg:hidden"
+            aria-expanded={showFilters}
+            aria-controls="product-filters"
+          >
+            <span className="inline-flex items-center gap-2">
+              <Icon name="filter" size={16} /> Filters
+            </span>
+            <Icon name="chevronDown" size={16} className={`transition ${showFilters ? 'rotate-180' : ''}`} />
+          </button>
+          <div id="product-filters" className={`${showFilters ? 'grid' : 'hidden'} gap-4 sm:grid-cols-2 lg:grid lg:grid-cols-1`}>
+            {filtersBody}
+          </div>
+        </aside>
+
+        <div className="min-w-0">
+          <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center">
+            <form onSubmit={handleSearch} className="flex flex-1 gap-2" role="search">
+              <div className="relative flex-1">
+                <label htmlFor="catalog-search" className="sr-only">Search products</label>
+                <Icon
+                  name="search"
+                  size={17}
+                  className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
+                />
+                <input
+                  key={search}
+                  id="catalog-search"
+                  name="search"
+                  type="search"
+                  defaultValue={search}
+                  placeholder="Search products…"
+                  className="input pl-10"
+                />
               </div>
-            ))}
+              <button type="submit" className="btn btn-primary shrink-0">Search</button>
+            </form>
+            <div className="flex items-center gap-2">
+              <label htmlFor="catalog-sort" className="sr-only">Sort products</label>
+              <select
+                id="catalog-sort"
+                value={sort}
+                onChange={(event) => updateParams({ sort: event.target.value === 'name' ? '' : event.target.value })}
+                className="input w-full py-2.5 sm:w-52"
+              >
+                {SORTS.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </select>
+            </div>
           </div>
 
-          {totalPages > 1 && (
-            <div className="flex justify-center items-center gap-2 mt-8">
-              <button onClick={() => goToPage(0)} disabled={currentPage === 0}
-                className="px-3 py-1 border dark:border-gray-600 rounded text-sm disabled:opacity-30 hover:bg-gray-50 dark:hover:bg-gray-800 dark:text-gray-300">
-                First
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-2 text-sm">
+            <p className="text-slate-500 dark:text-slate-400" aria-live="polite">
+              {loaded && !error && !showSkeleton
+                ? `${totalElements} ${totalElements === 1 ? 'product' : 'products'} found`
+                : 'Loading products…'}
+            </p>
+            {hasFilters && (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="inline-flex items-center gap-1.5 font-medium text-indigo-600 hover:text-indigo-700 dark:text-indigo-400 dark:hover:text-indigo-300"
+              >
+                <Icon name="close" size={14} /> Clear filters
               </button>
-              <button onClick={() => goToPage(currentPage - 1)} disabled={currentPage === 0}
-                className="px-3 py-1 border dark:border-gray-600 rounded text-sm disabled:opacity-30 hover:bg-gray-50 dark:hover:bg-gray-800 dark:text-gray-300">
-                Prev
-              </button>
-              <span className="text-sm text-gray-600 dark:text-gray-400 px-3">
-                Page {currentPage + 1} of {totalPages}
-              </span>
-              <button onClick={() => goToPage(currentPage + 1)} disabled={currentPage >= totalPages - 1}
-                className="px-3 py-1 border dark:border-gray-600 rounded text-sm disabled:opacity-30 hover:bg-gray-50 dark:hover:bg-gray-800 dark:text-gray-300">
-                Next
-              </button>
-              <button onClick={() => goToPage(totalPages - 1)} disabled={currentPage >= totalPages - 1}
-                className="px-3 py-1 border dark:border-gray-600 rounded text-sm disabled:opacity-30 hover:bg-gray-50 dark:hover:bg-gray-800 dark:text-gray-300">
-                Last
-              </button>
+            )}
+          </div>
+
+          {showSkeleton ? (
+            <div className={GRID}>
+              {[...Array(6)].map((_, index) => (
+                <ProductSkeleton key={index} />
+              ))}
             </div>
+          ) : error ? (
+            <EmptyState
+              icon="alert"
+              title="Couldn't load products"
+              message={error}
+              action={(
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => dispatch(fetchProducts(buildApiParams(queryString)))}
+                >
+                  <Icon name="refresh" size={17} /> Try again
+                </button>
+              )}
+            />
+          ) : products.length === 0 ? (
+            <EmptyState
+              icon="search"
+              title="No products found"
+              message="Try a different search term or clear some filters to see more products."
+              action={hasFilters ? (
+                <button type="button" className="btn btn-primary" onClick={clearFilters}>
+                  Clear filters
+                </button>
+              ) : undefined}
+            />
+          ) : (
+            <>
+              <div className={GRID}>
+                {products.map((product) => (
+                  <ProductCard key={product.id} product={product} />
+                ))}
+              </div>
+
+              {totalPages > 1 && (
+                <nav className="mt-10 flex flex-wrap items-center justify-center gap-1.5" aria-label="Product pages">
+                  <button
+                    type="button"
+                    onClick={() => goToPage(Math.max(0, currentPage - 1))}
+                    disabled={currentPage === 0}
+                    className="btn btn-secondary h-9 px-3"
+                    aria-label="Previous page"
+                  >
+                    <Icon name="chevronLeft" size={16} />
+                    <span className="hidden sm:inline">Prev</span>
+                  </button>
+                  {pageNumbers(totalPages, currentPage).map((page, index) =>
+                    page === 'ellipsis' ? (
+                      <span key={`ellipsis-${index}`} className="px-1.5 text-sm text-slate-400">…</span>
+                    ) : (
+                      <button
+                        key={page}
+                        type="button"
+                        onClick={() => goToPage(page)}
+                        aria-label={`Page ${page + 1}`}
+                        aria-current={page === currentPage ? 'page' : undefined}
+                        className={`flex h-9 min-w-9 items-center justify-center rounded-xl px-2 text-sm font-semibold transition ${
+                          page === currentPage
+                            ? 'bg-indigo-600 text-white shadow-sm'
+                            : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        {page + 1}
+                      </button>
+                    )
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => goToPage(Math.min(totalPages - 1, currentPage + 1))}
+                    disabled={currentPage >= totalPages - 1}
+                    className="btn btn-secondary h-9 px-3"
+                    aria-label="Next page"
+                  >
+                    <span className="hidden sm:inline">Next</span>
+                    <Icon name="chevronRight" size={16} />
+                  </button>
+                </nav>
+              )}
+            </>
           )}
-        </>
-      )}
+        </div>
+      </div>
     </div>
   );
 }

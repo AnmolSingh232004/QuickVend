@@ -4,10 +4,14 @@ import com.ecommerce.dto.request.ProductRequest;
 import com.ecommerce.dto.response.ProductResponse;
 import com.ecommerce.entity.Category;
 import com.ecommerce.entity.Product;
+import com.ecommerce.exception.BadRequestException;
 import com.ecommerce.exception.NotFoundException;
+import com.ecommerce.repository.CartItemRepository;
 import com.ecommerce.repository.CategoryRepository;
+import com.ecommerce.repository.OrderItemRepository;
 import com.ecommerce.repository.ProductRepository;
 import com.ecommerce.repository.ReviewRepository;
+import com.ecommerce.repository.WishlistRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -33,6 +37,15 @@ class ProductServiceTest {
 
     @Mock
     private ReviewRepository reviewRepository;
+
+    @Mock
+    private OrderItemRepository orderItemRepository;
+
+    @Mock
+    private CartItemRepository cartItemRepository;
+
+    @Mock
+    private WishlistRepository wishlistRepository;
 
     @InjectMocks
     private ProductService productService;
@@ -136,20 +149,37 @@ class ProductServiceTest {
     }
 
     @Test
-    void deleteProduct_ShouldSucceed_WhenExists() {
-        when(productRepository.existsById(1L)).thenReturn(true);
+    void deleteProduct_ShouldSucceed_WhenNotOrdered() {
+        Product product = createTestProduct(1L);
+        when(productRepository.findById(1L)).thenReturn(Optional.of(product));
+        when(orderItemRepository.existsByProductId(1L)).thenReturn(false);
 
         productService.deleteProduct(1L);
 
-        verify(productRepository).deleteById(1L);
+        verify(cartItemRepository).deleteByProductId(1L);
+        verify(wishlistRepository).deleteByProductId(1L);
+        verify(reviewRepository).deleteByProductId(1L);
+        verify(productRepository).delete(product);
+    }
+
+    @Test
+    void deleteProduct_ShouldThrow_WhenOrdered() {
+        Product product = createTestProduct(1L);
+        when(productRepository.findById(1L)).thenReturn(Optional.of(product));
+        when(orderItemRepository.existsByProductId(1L)).thenReturn(true);
+
+        assertThrows(BadRequestException.class, () -> productService.deleteProduct(1L));
+        verify(cartItemRepository, never()).deleteByProductId(any());
+        verify(reviewRepository, never()).deleteByProductId(any());
+        verify(productRepository, never()).delete(any());
     }
 
     @Test
     void deleteProduct_ShouldThrow_WhenNotFound() {
-        when(productRepository.existsById(99L)).thenReturn(false);
+        when(productRepository.findById(99L)).thenReturn(Optional.empty());
 
         assertThrows(NotFoundException.class, () -> productService.deleteProduct(99L));
-        verify(productRepository, never()).deleteById(any());
+        verify(productRepository, never()).delete(any());
     }
 
     @Test

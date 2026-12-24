@@ -1,140 +1,305 @@
-import { useState, useEffect } from 'react';
-import { useSelector } from 'react-redux';
-import API from '../api/axios';
+import { useEffect, useState } from 'react';
+import { useDispatch, useSelector } from 'react-redux';
 import { Link } from 'react-router-dom';
-
-const statusColors = {
-  PENDING: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200',
-  CONFIRMED: 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200',
-  SHIPPED: 'bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200',
-  DELIVERED: 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200',
-  CANCELLED: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200',
-};
+import API from '../api/axios';
+import { updateUserName } from '../store/slices/authSlice';
+import Icon from '../components/Icons';
+import PasswordInput from '../components/PasswordInput';
+import { apiError, formatDate, getInitials } from '../utils';
+import { useToast } from '../utils/toast';
 
 export default function Profile() {
+  const dispatch = useDispatch();
+  const toast = useToast();
   const { user } = useSelector((s) => s.auth);
+
+  const [profile, setProfile] = useState(user);
+  const [profileLoading, setProfileLoading] = useState(true);
+
   const [name, setName] = useState(user?.name || '');
+  const [savingName, setSavingName] = useState(false);
+  const [nameError, setNameError] = useState('');
+
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
-  const [message, setMessage] = useState('');
-  const [error, setError] = useState('');
-  const [orders, setOrders] = useState([]);
-  const [loadingOrders, setLoadingOrders] = useState(true);
-  const [updating, setUpdating] = useState(false);
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState('');
 
   useEffect(() => {
-    API.get('/orders').then((res) => {
-      setOrders(res.data);
-      setLoadingOrders(false);
-    }).catch(() => setLoadingOrders(false));
+    let active = true;
+    API.get('/users/me')
+      .then((res) => {
+        if (!active) return;
+        setProfile(res.data);
+        setName(res.data.name || '');
+      })
+      .catch(() => {
+        /* keep locally cached profile if refresh fails */
+      })
+      .finally(() => {
+        if (active) setProfileLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const handleUpdateName = async (e) => {
-    e.preventDefault();
-    setUpdating(true);
-    setMessage('');
-    setError('');
-    try {
-      await API.put('/users/me', { name });
-      setMessage('Name updated successfully');
-    } catch (err) {
-      setError(err.response?.data?.error || 'Failed to update name');
+  const handleUpdateName = async (event) => {
+    event.preventDefault();
+    if (savingName) return;
+    const trimmed = name.trim();
+    setNameError('');
+    if (!trimmed) {
+      setNameError('Please enter your name.');
+      return;
     }
-    setUpdating(false);
+    setSavingName(true);
+    try {
+      const res = await API.put('/users/me', { name: trimmed });
+      setProfile((prev) => ({ ...prev, ...res.data }));
+      setName(res.data.name);
+      dispatch(updateUserName(res.data.name));
+      toast.success('Name updated');
+    } catch (err) {
+      const message = apiError(err, 'Failed to update name');
+      setNameError(message);
+      toast.error(message);
+    } finally {
+      setSavingName(false);
+    }
   };
 
-  const handleChangePassword = async (e) => {
-    e.preventDefault();
-    setUpdating(true);
-    setMessage('');
-    setError('');
+  const handleChangePassword = async (event) => {
+    event.preventDefault();
+    if (savingPassword) return;
+    setPasswordError('');
+    if (newPassword.length < 6) {
+      setPasswordError('New password must be at least 6 characters.');
+      return;
+    }
+    setSavingPassword(true);
     try {
       await API.put('/users/me/password', { currentPassword, newPassword });
-      setMessage('Password changed successfully');
       setCurrentPassword('');
       setNewPassword('');
+      toast.success('Password changed successfully');
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to change password');
+      const message = apiError(err, 'Failed to change password');
+      setPasswordError(message);
+      toast.error(message);
+    } finally {
+      setSavingPassword(false);
     }
-    setUpdating(false);
   };
 
+  const displayName = profile?.name || user?.name || '';
+  const role = (profile?.role || user?.role || '').replace('ROLE_', '');
+
   return (
-    <div className="max-w-4xl mx-auto">
-      <h1 className="text-2xl font-bold mb-6 dark:text-gray-100">My Profile</h1>
-
-      {message && <p className="text-green-600 bg-green-50 dark:bg-green-900 dark:text-green-200 border border-green-200 dark:border-green-700 rounded-lg px-4 py-2 mb-4">{message}</p>}
-      {error && <p className="text-red-600 bg-red-50 dark:bg-red-900 dark:text-red-200 border border-red-200 dark:border-red-700 rounded-lg px-4 py-2 mb-4">{error}</p>}
-
-      <div className="grid md:grid-cols-2 gap-6 mb-8">
-        <div className="bg-white dark:bg-gray-800 p-6 rounded-lg shadow-sm border dark:border-gray-700">
-          <h2 className="font-semibold mb-4 dark:text-gray-100">Account Info</h2>
-          <p className="text-sm text-gray-500 dark:text-gray-400 mb-1">Email</p>
-          <p className="mb-4 dark:text-gray-200">{user?.email}</p>
-          <p className="text-sm text-gray-500 dark:text-gray-400 mb-1">Role</p>
-          <p className="mb-4 dark:text-gray-200">{user?.role?.replace('ROLE_', '')}</p>
-          <form onSubmit={handleUpdateName}>
-            <label className="block text-sm font-medium mb-1 dark:text-gray-300">Name</label>
-            <input required value={name} onChange={(e) => setName(e.target.value)}
-              className="w-full border rounded-lg px-3 py-2 mb-3 dark:bg-gray-700 dark:border-gray-600 dark:text-gray-100" />
-            <button type="submit" disabled={updating}
-              className="bg-indigo-600 text-white px-4 py-2 rounded-lg hover:bg-indigo-700 disabled:opacity-50 text-sm">
-              {updating ? 'Saving...' : 'Update Name'}
-            </button>
-          </form>
-        </div>
-
-        <div className="bg-white dark:bg-gray-800 p-6 rounded-lg shadow-sm border dark:border-gray-700">
-          <h2 className="font-semibold mb-4 dark:text-gray-100">Change Password</h2>
-          <form onSubmit={handleChangePassword}>
-            <label className="block text-sm font-medium mb-1 dark:text-gray-300">Current Password</label>
-            <input type="password" required value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              className="w-full border rounded-lg px-3 py-2 mb-3 dark:bg-gray-700 dark:border-gray-600 dark:text-gray-100" />
-            <label className="block text-sm font-medium mb-1 dark:text-gray-300">New Password</label>
-            <input type="password" required minLength={6} value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              className="w-full border rounded-lg px-3 py-2 mb-3 dark:bg-gray-700 dark:border-gray-600 dark:text-gray-100" />
-            <button type="submit" disabled={updating}
-              className="bg-indigo-600 text-white px-4 py-2 rounded-lg hover:bg-indigo-700 disabled:opacity-50 text-sm">
-              {updating ? 'Saving...' : 'Change Password'}
-            </button>
-          </form>
-        </div>
+    <div className="mx-auto max-w-4xl">
+      <div className="mb-6">
+        <p className="text-xs font-bold uppercase tracking-[0.18em] text-indigo-600 dark:text-indigo-400">
+          Account
+        </p>
+        <h1 className="mt-1 text-2xl font-bold tracking-tight sm:text-3xl">My profile</h1>
+        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+          Manage your personal details and password.
+        </p>
       </div>
 
-      <div className="bg-white dark:bg-gray-800 p-6 rounded-lg shadow-sm border dark:border-gray-700">
-        <h2 className="font-semibold mb-4 dark:text-gray-100">Order History</h2>
-        {loadingOrders ? (
-          <p className="text-gray-500 dark:text-gray-400">Loading orders...</p>
-        ) : orders.length === 0 ? (
-          <p className="text-gray-500 dark:text-gray-400">No orders yet. <Link to="/products" className="text-indigo-600">Start shopping</Link></p>
-        ) : (
-          <div className="space-y-4">
-            {orders.map((order) => (
-              <div key={order.id} className="border dark:border-gray-600 rounded-lg p-4">
-                <div className="flex justify-between items-start mb-2">
-                  <div>
-                    <p className="font-mono text-sm text-gray-500 dark:text-gray-400">{order.orderNumber}</p>
-                    <p className="text-sm text-gray-500 dark:text-gray-400">{new Date(order.createdAt).toLocaleDateString()}</p>
-                  </div>
-                  <span className={`px-3 py-1 rounded-full text-sm font-medium ${statusColors[order.status]}`}>
-                    {order.status}
-                  </span>
-                </div>
-                <div className="space-y-1">
-                  {order.items.map((item, idx) => (
-                    <div key={idx} className="flex justify-between text-sm dark:text-gray-300">
-                      <span>{item.productName} x{item.quantity}</span>
-                      <span>${item.subtotal}</span>
-                    </div>
-                  ))}
-                </div>
-                <p className="text-right font-bold mt-2 dark:text-gray-100">Total: ${order.totalAmount}</p>
+      <section className="card mb-6 flex flex-wrap items-center gap-4 p-5 sm:p-6">
+        <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-600 to-violet-600 text-xl font-bold text-white">
+          {getInitials(displayName)}
+        </div>
+        <div className="min-w-0 flex-1">
+          {profileLoading ? (
+            <div className="space-y-2">
+              <div className="h-5 w-40 animate-pulse rounded bg-slate-200 dark:bg-slate-800" />
+              <div className="h-4 w-56 animate-pulse rounded bg-slate-200 dark:bg-slate-800" />
+            </div>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="truncate text-lg font-bold">{displayName}</h2>
+                <span className="badge bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                  {role === 'ADMIN' ? 'Admin' : 'Customer'}
+                </span>
               </div>
-            ))}
-          </div>
-        )}
+              <p className="truncate text-sm text-slate-500 dark:text-slate-400">
+                {profile?.email || user?.email}
+              </p>
+              {profile?.createdAt && (
+                <p className="mt-1 text-xs text-slate-400 dark:text-slate-500">
+                  Member since {formatDate(profile.createdAt)}
+                </p>
+              )}
+            </>
+          )}
+        </div>
+        <Link to="/orders" className="btn btn-secondary">
+          <Icon name="package" size={17} /> My orders
+        </Link>
+      </section>
+
+      <div className="mb-6 grid gap-4 sm:grid-cols-3">
+        <Link
+          to="/orders"
+          className="card group flex items-center gap-3 p-4 transition hover:border-indigo-300 hover:shadow-md dark:hover:border-indigo-800"
+        >
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300">
+            <Icon name="package" size={19} />
+          </span>
+          <span className="min-w-0">
+            <span className="block text-sm font-semibold group-hover:text-indigo-600 dark:group-hover:text-indigo-400">
+              Order history
+            </span>
+            <span className="block truncate text-xs text-slate-500 dark:text-slate-400">
+              Track and manage orders
+            </span>
+          </span>
+        </Link>
+        <Link
+          to="/wishlist"
+          className="card group flex items-center gap-3 p-4 transition hover:border-indigo-300 hover:shadow-md dark:hover:border-indigo-800"
+        >
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-500 dark:bg-rose-950/50 dark:text-rose-300">
+            <Icon name="heart" size={19} />
+          </span>
+          <span className="min-w-0">
+            <span className="block text-sm font-semibold group-hover:text-indigo-600 dark:group-hover:text-indigo-400">
+              Wishlist
+            </span>
+            <span className="block truncate text-xs text-slate-500 dark:text-slate-400">
+              Your saved products
+            </span>
+          </span>
+        </Link>
+        <Link
+          to="/cart"
+          className="card group flex items-center gap-3 p-4 transition hover:border-indigo-300 hover:shadow-md dark:hover:border-indigo-800"
+        >
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-300">
+            <Icon name="cart" size={19} />
+          </span>
+          <span className="min-w-0">
+            <span className="block text-sm font-semibold group-hover:text-indigo-600 dark:group-hover:text-indigo-400">
+              Shopping cart
+            </span>
+            <span className="block truncate text-xs text-slate-500 dark:text-slate-400">
+              Review items and checkout
+            </span>
+          </span>
+        </Link>
+      </div>
+
+      <div className="grid gap-6 md:grid-cols-2">
+        <section className="card p-5 sm:p-6">
+          <h2 className="text-lg font-bold">Account details</h2>
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            Update the name shown on orders and invoices.
+          </p>
+          <form onSubmit={handleUpdateName} noValidate className="mt-5 space-y-4">
+            <div>
+              <label htmlFor="profile-email" className="label">Email</label>
+              <input
+                id="profile-email"
+                type="email"
+                value={profile?.email || user?.email || ''}
+                readOnly
+                disabled
+                className="input cursor-not-allowed bg-slate-50 text-slate-500 dark:bg-slate-800/50 dark:text-slate-400"
+              />
+            </div>
+            <div>
+              <label htmlFor="profile-name" className="label">Full name</label>
+              <input
+                id="profile-name"
+                type="text"
+                required
+                value={name}
+                onChange={(event) => {
+                  setName(event.target.value);
+                  if (nameError) setNameError('');
+                }}
+                disabled={savingName}
+                autoComplete="name"
+                className="input"
+              />
+              {nameError && (
+                <p role="alert" className="mt-1.5 text-xs font-medium text-rose-600 dark:text-rose-400">
+                  {nameError}
+                </p>
+              )}
+            </div>
+            <button
+              type="submit"
+              disabled={savingName || name.trim() === (profile?.name || '')}
+              className="btn btn-primary"
+            >
+              {savingName ? (
+                <>
+                  <Icon name="loader" size={16} className="animate-spin" /> Saving…
+                </>
+              ) : (
+                'Save changes'
+              )}
+            </button>
+          </form>
+        </section>
+
+        <section className="card p-5 sm:p-6">
+          <h2 className="text-lg font-bold">Change password</h2>
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            Use at least 6 characters for your new password.
+          </p>
+          <form onSubmit={handleChangePassword} noValidate className="mt-5 space-y-4">
+            <div>
+              <label htmlFor="current-password" className="label">Current password</label>
+              <PasswordInput
+                id="current-password"
+                value={currentPassword}
+                onChange={(event) => {
+                  setCurrentPassword(event.target.value);
+                  if (passwordError) setPasswordError('');
+                }}
+                autoComplete="current-password"
+                icon="lock"
+              />
+            </div>
+            <div>
+              <label htmlFor="new-password" className="label">New password</label>
+              <PasswordInput
+                id="new-password"
+                value={newPassword}
+                onChange={(event) => {
+                  setNewPassword(event.target.value);
+                  if (passwordError) setPasswordError('');
+                }}
+                autoComplete="new-password"
+                minLength={6}
+                icon="lock"
+              />
+            </div>
+            {passwordError && (
+              <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-400">
+                {passwordError}
+              </p>
+            )}
+            <button
+              type="submit"
+              disabled={savingPassword || !currentPassword || !newPassword}
+              className="btn btn-primary"
+            >
+              {savingPassword ? (
+                <>
+                  <Icon name="loader" size={16} className="animate-spin" /> Updating…
+                </>
+              ) : (
+                'Update password'
+              )}
+            </button>
+          </form>
+        </section>
       </div>
     </div>
   );

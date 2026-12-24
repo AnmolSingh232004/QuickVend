@@ -1,136 +1,286 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { fetchOrders, cancelOrder } from '../store/slices/orderSlice';
 import { Link } from 'react-router-dom';
-import Spinner from '../components/Spinner';
+import { fetchOrders, cancelOrder } from '../store/slices/orderSlice';
+import API from '../api/axios';
+import ConfirmDialog from '../components/ConfirmDialog';
+import EmptyState from '../components/EmptyState';
+import Icon from '../components/Icons';
+import OrderStatusBadge from '../components/OrderStatusBadge';
+import { TableSkeleton } from '../components/Spinner';
+import { apiError, formatDate, formatPrice } from '../utils';
+import { useToast } from '../utils/toast';
 
-const statusColors = {
-  PENDING: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200',
-  CONFIRMED: 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200',
-  SHIPPED: 'bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200',
-  DELIVERED: 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200',
-  CANCELLED: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200',
-};
-
-const steps = ['PENDING', 'CONFIRMED', 'SHIPPED', 'DELIVERED'];
+const STEPS = [
+  { key: 'PENDING', label: 'Placed' },
+  { key: 'CONFIRMED', label: 'Confirmed' },
+  { key: 'SHIPPED', label: 'Shipped' },
+  { key: 'DELIVERED', label: 'Delivered' },
+];
 
 function OrderTimeline({ status }) {
-  const currentIdx = steps.indexOf(status);
-  const isCancelled = status === 'CANCELLED';
+  const cancelled = status === 'CANCELLED';
+  const current = cancelled ? -1 : STEPS.findIndex((step) => step.key === status);
 
   return (
-    <div className="flex items-center gap-1 mb-4">
-      {steps.map((step, i) => {
-        const done = !isCancelled && i <= currentIdx;
-        const active = !isCancelled && i === currentIdx;
+    <ol className="flex w-full" aria-label="Order progress">
+      {STEPS.map((step, index) => {
+        const done = !cancelled && index <= current;
+        const active = !cancelled && index === current;
+        const last = index === STEPS.length - 1;
         return (
-          <div key={step} className="flex items-center flex-1 last:flex-none">
-            <div className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold
-              ${isCancelled ? 'bg-red-200 text-red-700' :
-                active ? 'bg-indigo-600 text-white' :
-                done ? 'bg-green-500 text-white' : 'bg-gray-200 text-gray-500'}`}>
-              {isCancelled ? '✕' : done ? '✓' : i + 1}
+          <li key={step.key} className={`flex flex-col ${last ? 'flex-none' : 'flex-1'}`}>
+            <div className="flex items-center">
+              <span
+                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${
+                  done
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-slate-100 text-slate-400 dark:bg-slate-800 dark:text-slate-500'
+                }`}
+              >
+                {done ? <Icon name="check" size={13} strokeWidth={3} /> : index + 1}
+              </span>
+              {!last && (
+                <span
+                  className={`mx-2 h-0.5 flex-1 rounded ${
+                    !cancelled && index < current
+                      ? 'bg-indigo-600'
+                      : 'bg-slate-200 dark:bg-slate-800'
+                  }`}
+                />
+              )}
             </div>
-            {i < steps.length - 1 && (
-              <div className={`flex-1 h-0.5 mx-1 ${!isCancelled && i < currentIdx ? 'bg-green-400' : isCancelled ? 'bg-red-200' : 'bg-gray-200'}`} />
-            )}
-          </div>
+            <span
+              className={`mt-2 text-[11px] font-medium ${
+                active
+                  ? 'text-indigo-600 dark:text-indigo-400'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              {step.label}
+            </span>
+          </li>
         );
       })}
-      {isCancelled && <span className="text-xs text-red-600 font-medium ml-2">Cancelled</span>}
-    </div>
+    </ol>
   );
 }
 
 export default function Orders() {
   const dispatch = useDispatch();
-  const { orders, loading } = useSelector((s) => s.orders);
-  const { user } = useSelector((s) => s.auth);
+  const toast = useToast();
+  const { orders, loading, loaded, error } = useSelector((s) => s.orders);
+  const [cancelTarget, setCancelTarget] = useState(null);
+  const [cancelling, setCancelling] = useState(false);
+  const [invoiceId, setInvoiceId] = useState(null);
 
   useEffect(() => {
     dispatch(fetchOrders());
   }, [dispatch]);
 
-  const handleCancel = (orderId) => {
-    if (confirm('Are you sure you want to cancel this order?')) {
-      dispatch(cancelOrder(orderId));
+  const handleCancel = async () => {
+    if (!cancelTarget || cancelling) return;
+    setCancelling(true);
+    const res = await dispatch(cancelOrder(cancelTarget.id));
+    setCancelling(false);
+    if (res.meta.requestStatus === 'fulfilled') {
+      toast.success('Order cancelled — stock restored');
+      setCancelTarget(null);
+    } else {
+      toast.error(res.payload || 'Could not cancel order');
     }
   };
 
-  const handleDownloadInvoice = async (orderId) => {
+  const handleDownloadInvoice = async (order) => {
+    if (invoiceId) return;
+    setInvoiceId(order.id);
     try {
-      const res = await fetch(`/api/orders/${orderId}/invoice`, {
-        headers: { Authorization: `Bearer ${user.token}` },
-      });
-      if (!res.ok) throw new Error('Failed to download invoice');
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      window.open(url, '_blank');
-      setTimeout(() => URL.revokeObjectURL(url), 10000);
-    } catch {
-      alert('Failed to download invoice');
+      const res = await API.get(`/orders/${order.id}/invoice`, { responseType: 'blob' });
+      const url = URL.createObjectURL(res.data);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `invoice-${order.orderNumber || order.id}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      toast.error(apiError(err, 'Failed to download invoice'));
+    } finally {
+      setInvoiceId(null);
     }
   };
 
-  if (loading) return <Spinner text="Loading orders..." />;
+  const header = (
+    <div className="mb-6">
+      <p className="text-xs font-bold uppercase tracking-[0.18em] text-indigo-600 dark:text-indigo-400">
+        Account
+      </p>
+      <h1 className="mt-1 text-2xl font-bold tracking-tight sm:text-3xl">My orders</h1>
+      <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+        Track deliveries, cancel eligible orders and download invoices.
+      </p>
+    </div>
+  );
+
+  if (!loaded && loading) {
+    return (
+      <div>
+        {header}
+        <TableSkeleton rows={4} cols={4} />
+      </div>
+    );
+  }
+
+  if (error && orders.length === 0) {
+    return (
+      <div>
+        {header}
+        <EmptyState
+          icon="alert"
+          title="Couldn't load your orders"
+          message={error}
+          action={
+            <button type="button" className="btn btn-primary" onClick={() => dispatch(fetchOrders())}>
+              <Icon name="refresh" size={17} /> Try again
+            </button>
+          }
+        />
+      </div>
+    );
+  }
 
   if (orders.length === 0) {
     return (
-      <div className="text-center py-16">
-        <h1 className="text-2xl font-bold mb-4">No Orders Yet</h1>
-        <Link to="/products" className="text-indigo-600 hover:underline">Start Shopping</Link>
+      <div>
+        {header}
+        <EmptyState
+          icon="package"
+          title="No orders yet"
+          message="When you place your first order, you'll be able to track it here."
+          action={
+            <Link to="/products" className="btn btn-primary">
+              <Icon name="bag" size={17} /> Start shopping
+            </Link>
+          }
+        />
       </div>
     );
   }
 
   return (
     <div>
-      <h1 className="text-2xl font-bold mb-6">My Orders</h1>
+      {header}
       <div className="space-y-4">
-        {orders.map((order) => (
-          <div key={order.id} className="bg-white dark:bg-gray-800 p-6 rounded-lg shadow-sm border dark:border-gray-700">
-            <div className="flex justify-between items-start mb-2">
-              <div>
-                <p className="text-sm text-gray-500 dark:text-gray-400">{order.orderNumber}</p>
-                <p className="text-sm text-gray-500 dark:text-gray-400">{new Date(order.createdAt).toLocaleDateString()}</p>
-              </div>
-              <span className={`px-3 py-1 rounded-full text-sm font-medium ${statusColors[order.status]}`}>
-                {order.status}
-              </span>
-            </div>
-
-            <OrderTimeline status={order.status} />
-
-            <div className="space-y-2">
-              {order.items.map((item, idx) => (
-                <div key={idx} className="flex justify-between text-sm">
-                  <span>{item.productName} x{item.quantity}</span>
-                  <span>${item.subtotal}</span>
+        {orders.map((order) => {
+          const cancellable = order.status === 'PENDING' || order.status === 'CONFIRMED';
+          const itemCount = order.items.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
+          return (
+            <article key={order.id} className="card overflow-hidden">
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 px-5 py-4 dark:border-slate-800">
+                <div>
+                  <p className="font-mono text-sm font-semibold">{order.orderNumber}</p>
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    Placed {formatDate(order.createdAt)} · {itemCount} {itemCount === 1 ? 'item' : 'items'}
+                  </p>
                 </div>
-              ))}
-            </div>
-            <div className="flex justify-between items-center mt-4 pt-4 border-t dark:border-gray-700">
-              <div>
-                <p className="text-sm text-gray-500 dark:text-gray-400">Shipping to: {order.shippingAddress}</p>
-                <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">Payment: {order.paymentMethod}</p>
-                {(order.status === 'PENDING' || order.status === 'CONFIRMED') && (
-                  <button onClick={() => handleCancel(order.id)}
-                    className="text-red-500 hover:text-red-700 text-sm mt-1">
-                    Cancel Order
-                  </button>
-                )}
+                <OrderStatusBadge status={order.status} />
               </div>
-              <div className="text-right">
-                <p className="font-bold text-lg">Total: ${order.totalAmount}</p>
-                <button onClick={() => handleDownloadInvoice(order.id)}
-                  className="text-indigo-600 hover:text-indigo-800 text-sm inline-block mt-1">
-                  Download Invoice
-                </button>
+
+              <div className="px-5 py-4">
+                <OrderTimeline status={order.status} />
               </div>
-            </div>
-          </div>
-        ))}
+
+              <ul className="divide-y divide-slate-100 border-t border-slate-100 dark:divide-slate-800 dark:border-slate-800">
+                {order.items.map((item, idx) => (
+                  <li key={item.productId ?? idx} className="flex items-center justify-between gap-3 px-5 py-3 text-sm">
+                    <span className="min-w-0">
+                      <Link
+                        to={`/products/${item.productId}`}
+                        className="line-clamp-1 font-medium hover:text-indigo-600 dark:hover:text-indigo-400"
+                      >
+                        {item.productName}
+                      </Link>
+                      <span className="text-xs text-slate-500 dark:text-slate-400">
+                        Qty {item.quantity} × {formatPrice(item.price)}
+                      </span>
+                    </span>
+                    <span className="shrink-0 font-medium">{formatPrice(item.subtotal)}</span>
+                  </li>
+                ))}
+              </ul>
+
+              <div className="flex flex-wrap items-end justify-between gap-4 border-t border-slate-100 bg-slate-50/60 px-5 py-4 dark:border-slate-800 dark:bg-slate-800/30">
+                <div className="min-w-0 max-w-md text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                  <p className="flex items-start gap-1.5">
+                    <Icon name="truck" size={14} className="mt-0.5 shrink-0" />
+                    <span>
+                      Shipping to: <span className="text-slate-700 dark:text-slate-300">{order.shippingAddress}</span>
+                    </span>
+                  </p>
+                  <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Icon name={order.paymentMethod === 'COD' ? 'banknote' : 'creditCard'} size={14} />
+                      {order.paymentMethod === 'COD' ? 'Cash on Delivery' : 'Paid online (Razorpay)'}
+                    </span>
+                    {Number(order.discountAmount) > 0 && (
+                      <span className="text-emerald-600 dark:text-emerald-400">
+                        · Discount -{formatPrice(order.discountAmount)}
+                        {order.couponCode ? ` (${order.couponCode})` : ''}
+                      </span>
+                    )}
+                  </p>
+                </div>
+
+                <div className="flex w-full flex-wrap items-center justify-between gap-3 sm:w-auto sm:flex-col sm:items-end">
+                  <p className="text-lg font-bold tracking-tight">{formatPrice(order.totalAmount)}</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {cancellable && (
+                      <button
+                        type="button"
+                        onClick={() => setCancelTarget(order)}
+                        className="btn btn-ghost h-9 px-3 text-xs text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:text-rose-400 dark:hover:bg-rose-950/40 dark:hover:text-rose-300"
+                      >
+                        Cancel order
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadInvoice(order)}
+                      disabled={invoiceId !== null}
+                      className="btn btn-secondary h-9 px-3 text-xs"
+                    >
+                      <Icon
+                        name={invoiceId === order.id ? 'loader' : 'download'}
+                        size={15}
+                        className={invoiceId === order.id ? 'animate-spin' : ''}
+                      />
+                      {invoiceId === order.id ? 'Preparing…' : 'Invoice'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </article>
+          );
+        })}
       </div>
+
+      <ConfirmDialog
+        open={Boolean(cancelTarget)}
+        title="Cancel this order?"
+        message={
+          cancelTarget
+            ? `Order ${cancelTarget.orderNumber} will be cancelled and the items will be returned to stock. This can't be undone.`
+            : ''
+        }
+        confirmLabel="Cancel order"
+        cancelLabel="Keep order"
+        loading={cancelling}
+        onConfirm={handleCancel}
+        onCancel={() => {
+          if (!cancelling) setCancelTarget(null);
+        }}
+      />
     </div>
   );
 }

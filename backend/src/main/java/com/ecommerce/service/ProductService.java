@@ -5,16 +5,21 @@ import com.ecommerce.dto.response.PagedResponse;
 import com.ecommerce.dto.response.ProductResponse;
 import com.ecommerce.entity.Category;
 import com.ecommerce.entity.Product;
+import com.ecommerce.exception.BadRequestException;
 import com.ecommerce.exception.NotFoundException;
+import com.ecommerce.repository.CartItemRepository;
 import com.ecommerce.repository.CategoryRepository;
+import com.ecommerce.repository.OrderItemRepository;
 import com.ecommerce.repository.ProductRepository;
 import com.ecommerce.repository.ReviewRepository;
+import com.ecommerce.repository.WishlistRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -26,6 +31,9 @@ public class ProductService {
     private final ProductRepository productRepository;
     private final CategoryRepository categoryRepository;
     private final ReviewRepository reviewRepository;
+    private final OrderItemRepository orderItemRepository;
+    private final CartItemRepository cartItemRepository;
+    private final WishlistRepository wishlistRepository;
 
     public List<ProductResponse> getAllProducts() {
         return productRepository.findAll().stream()
@@ -130,11 +138,17 @@ public class ProductService {
         return toResponse(productRepository.save(product));
     }
 
+    @Transactional
     public void deleteProduct(Long id) {
-        if (!productRepository.existsById(id)) {
-            throw new NotFoundException("Product not found");
+        Product product = productRepository.findById(id)
+                .orElseThrow(() -> new NotFoundException("Product not found"));
+        if (orderItemRepository.existsByProductId(id)) {
+            throw new BadRequestException("Cannot delete a product that has been ordered. Set its stock to 0 instead.");
         }
-        productRepository.deleteById(id);
+        cartItemRepository.deleteByProductId(id);
+        wishlistRepository.deleteByProductId(id);
+        reviewRepository.deleteByProductId(id);
+        productRepository.delete(product);
     }
 
     private ProductResponse toResponse(Product product) {

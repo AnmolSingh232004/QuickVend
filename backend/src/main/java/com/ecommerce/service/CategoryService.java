@@ -3,11 +3,14 @@ package com.ecommerce.service;
 import com.ecommerce.dto.request.CategoryRequest;
 import com.ecommerce.dto.response.CategoryResponse;
 import com.ecommerce.entity.Category;
+import com.ecommerce.entity.Product;
 import com.ecommerce.exception.BadRequestException;
 import com.ecommerce.exception.NotFoundException;
 import com.ecommerce.repository.CategoryRepository;
+import com.ecommerce.repository.ProductRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
@@ -16,6 +19,7 @@ import java.util.List;
 public class CategoryService {
 
     private final CategoryRepository categoryRepository;
+    private final ProductRepository productRepository;
 
     public List<CategoryResponse> getAllCategories() {
         return categoryRepository.findAll().stream()
@@ -54,9 +58,18 @@ public class CategoryService {
         return toResponse(categoryRepository.save(category));
     }
 
+    @Transactional
     public void deleteCategory(Long id) {
         if (!categoryRepository.existsById(id)) {
             throw new NotFoundException("Category not found");
+        }
+        List<Product> products = productRepository.findByCategoryId(id);
+        for (Product product : products) {
+            product.setCategory(null);
+        }
+        if (!products.isEmpty()) {
+            productRepository.saveAll(products);
+            productRepository.flush();
         }
         categoryRepository.deleteById(id);
     }

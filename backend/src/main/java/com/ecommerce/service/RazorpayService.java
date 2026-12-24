@@ -20,6 +20,7 @@ import org.springframework.stereotype.Service;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.List;
 import java.util.UUID;
 
@@ -43,18 +44,30 @@ public class RazorpayService {
         return new com.razorpay.RazorpayClient(keyId, keySecret);
     }
 
-    public RazorpayOrderResponse createOrder(User user) {
+    public RazorpayOrderResponse createOrder(User user, String couponCode) {
         List<CartItem> cartItems = cartItemRepository.findByUserId(user.getId());
         if (cartItems.isEmpty()) {
             throw new BadRequestException("Cart is empty");
         }
 
-        long totalPaise = cartItems.stream()
-                .mapToLong(item -> item.getProduct().getPrice()
-                        .multiply(BigDecimal.valueOf(item.getQuantity()))
-                        .multiply(BigDecimal.valueOf(100))
-                        .longValue())
-                .sum();
+        BigDecimal total = BigDecimal.ZERO;
+        for (CartItem item : cartItems) {
+            Product product = item.getProduct();
+            if (product.getStockQuantity() < item.getQuantity()) {
+                throw new BadRequestException("Insufficient stock for " + product.getName());
+            }
+            total = total.add(product.getPrice().multiply(BigDecimal.valueOf(item.getQuantity())));
+        }
+
+        BigDecimal payable = total;
+        if (couponCode != null && !couponCode.isBlank()) {
+            payable = couponService.applyDiscount(total, couponCode);
+        }
+
+        long totalPaise = payable
+                .multiply(BigDecimal.valueOf(100))
+                .setScale(0, RoundingMode.HALF_UP)
+                .longValueExact();
 
         try {
             JSONObject orderRequest = new JSONObject();

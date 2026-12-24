@@ -29,6 +29,13 @@ API.interceptors.request.use(async (config) => {
   if (WAKE_ENABLED) {
     await ensureBackendReady();
   }
+  if (typeof FormData !== 'undefined' && config.data instanceof FormData) {
+    if (typeof config.headers.delete === 'function') {
+      config.headers.delete('Content-Type');
+    } else {
+      delete config.headers['Content-Type'];
+    }
+  }
   const token = localStorage.getItem('token');
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
@@ -51,7 +58,12 @@ API.interceptors.response.use(
       await wakeBackend({ recheck: true });
       return API(original);
     }
-    if (error.response?.status === 401 && error.config?.headers?.Authorization) {
+    const failedUrl = String(error.config?.url || '');
+    if (
+      error.response?.status === 401 &&
+      error.config?.headers?.Authorization &&
+      !failedUrl.startsWith('/auth/')
+    ) {
       localStorage.removeItem('token');
       localStorage.removeItem('user');
       window.location.href = '/login';

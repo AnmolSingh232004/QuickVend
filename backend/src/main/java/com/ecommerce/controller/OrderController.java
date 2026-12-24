@@ -17,6 +17,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/orders")
@@ -61,8 +62,11 @@ public class OrderController {
     }
 
     @PostMapping("/create-razorpay-order")
-    public ResponseEntity<RazorpayOrderResponse> createRazorpayOrder(@AuthenticationPrincipal User user) {
-        return ResponseEntity.ok(razorpayService.createOrder(user));
+    public ResponseEntity<RazorpayOrderResponse> createRazorpayOrder(
+            @AuthenticationPrincipal User user,
+            @RequestBody(required = false) Map<String, String> body) {
+        String couponCode = body != null ? body.get("couponCode") : null;
+        return ResponseEntity.ok(razorpayService.createOrder(user, couponCode));
     }
 
     @PostMapping("/verify-payment")
@@ -83,7 +87,7 @@ public class OrderController {
     public ResponseEntity<byte[]> downloadInvoice(
             @AuthenticationPrincipal User user,
             @PathVariable Long id) {
-        byte[] pdf = invoiceService.generateInvoice(id);
+        byte[] pdf = invoiceService.generateInvoice(user, id);
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=invoice-" + id + ".pdf")
                 .contentType(MediaType.APPLICATION_PDF)

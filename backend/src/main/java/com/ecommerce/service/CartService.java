@@ -32,14 +32,15 @@ public class CartService {
         Product product = productRepository.findById(productId)
                 .orElseThrow(() -> new NotFoundException("Product not found"));
 
-        if (product.getStockQuantity() < quantity) {
+        CartItem existing = cartItemRepository.findByUserAndProduct(user, product).orElse(null);
+        int newQuantity = quantity + (existing != null ? existing.getQuantity() : 0);
+
+        if (product.getStockQuantity() < newQuantity) {
             throw new BadRequestException("Insufficient stock");
         }
 
-        CartItem existing = cartItemRepository.findByUserAndProduct(user, product).orElse(null);
-
         if (existing != null) {
-            existing.setQuantity(existing.getQuantity() + quantity);
+            existing.setQuantity(newQuantity);
             return toResponse(cartItemRepository.save(existing));
         }
 
@@ -63,6 +64,10 @@ public class CartService {
         if (quantity <= 0) {
             cartItemRepository.delete(cartItem);
             return null;
+        }
+
+        if (cartItem.getProduct().getStockQuantity() < quantity) {
+            throw new BadRequestException("Insufficient stock");
         }
 
         cartItem.setQuantity(quantity);

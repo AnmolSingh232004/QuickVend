@@ -1,20 +1,37 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import Icon from './Icons';
+
+function getInitialDark() {
+  try {
+    const stored = localStorage.getItem('theme');
+    if (stored) return stored === 'dark';
+  } catch {
+    /* ignore storage errors */
+  }
+  return window.matchMedia('(prefers-color-scheme: dark)').matches;
+}
 
 export default function ThemeToggle() {
-  const [dark, setDark] = useState(() => localStorage.getItem('theme') === 'dark');
+  const [dark, setDark] = useState(getInitialDark);
 
   useEffect(() => {
-    if (dark) {
-      document.documentElement.classList.add('dark');
-    } else {
-      document.documentElement.classList.remove('dark');
+    document.documentElement.classList.toggle('dark', dark);
+    try {
+      localStorage.setItem('theme', dark ? 'dark' : 'light');
+    } catch {
+      /* ignore storage errors */
     }
-    localStorage.setItem('theme', dark ? 'dark' : 'light');
   }, [dark]);
 
   return (
-    <button onClick={() => setDark(!dark)} className="text-gray-600 hover:text-indigo-600 text-lg" title="Toggle theme">
-      {dark ? '☀️' : '🌙'}
+    <button
+      type="button"
+      onClick={() => setDark((d) => !d)}
+      className="icon-btn"
+      aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'}
+      title={dark ? 'Light mode' : 'Dark mode'}
+    >
+      <Icon name={dark ? 'sun' : 'moon'} size={19} />
     </button>
   );
 }

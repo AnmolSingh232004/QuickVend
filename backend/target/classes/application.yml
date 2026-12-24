@@ -11,10 +11,15 @@ spring:
           starttls:
             enable: true
   datasource:
-    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5433/quickvend}
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/quickvend}
     username: ${SPRING_DATASOURCE_USERNAME:quickvend}
     password: ${SPRING_DATASOURCE_PASSWORD:quickvend}
     driver-class-name: org.postgresql.Driver
+    hikari:
+      initialization-fail-timeout: 30000
+      connection-timeout: 15000
+      minimum-idle: 1
+      maximum-pool-size: 5
   jpa:
     hibernate:
       ddl-auto: update

@@ -129,6 +129,10 @@ public class OrderService {
             throw new BadRequestException("This order does not belong to you");
         }
 
+        if (order.getStatus() == OrderStatus.CANCELLED) {
+            throw new BadRequestException("Order is already cancelled");
+        }
+
         if (order.getStatus() == OrderStatus.SHIPPED || order.getStatus() == OrderStatus.DELIVERED) {
             throw new BadRequestException("Cannot cancel order that is already shipped or delivered");
         }
@@ -214,9 +218,23 @@ public class OrderService {
         return toResponse(savedOrder);
     }
 
+    @Transactional
     public OrderResponse updateOrderStatus(Long orderId, OrderStatus status) {
         Order order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new NotFoundException("Order not found"));
+        if (order.getStatus() == status) {
+            return toResponse(order);
+        }
+        if (order.getStatus() == OrderStatus.CANCELLED) {
+            throw new BadRequestException("Cancelled orders cannot be reopened");
+        }
+        if (status == OrderStatus.CANCELLED) {
+            for (OrderItem item : order.getOrderItems()) {
+                Product product = item.getProduct();
+                product.setStockQuantity(product.getStockQuantity() + item.getQuantity());
+                productRepository.save(product);
+            }
+        }
         order.setStatus(status);
         return toResponse(orderRepository.save(order));
     }

@@ -159,6 +159,24 @@ class OrderServiceTest {
     }
 
     @Test
+    void cancelOrder_ShouldThrow_WhenAlreadyCancelled() {
+        User user = createTestUser();
+        Order order = Order.builder()
+                .id(1L)
+                .user(user)
+                .status(OrderStatus.CANCELLED)
+                .totalAmount(BigDecimal.valueOf(39.98))
+                .shippingAddress("123 Test St")
+                .orderItems(new ArrayList<>())
+                .build();
+
+        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+
+        assertThrows(BadRequestException.class, () -> orderService.cancelOrder(user, 1L));
+        verify(productRepository, never()).save(any());
+    }
+
+    @Test
     void cancelOrder_ShouldThrow_WhenShipped() {
         User user = createTestUser();
         Order order = Order.builder()
@@ -220,6 +238,82 @@ class OrderServiceTest {
         OrderResponse response = orderService.updateOrderStatus(1L, OrderStatus.CONFIRMED);
 
         assertEquals(OrderStatus.CONFIRMED.name(), response.getStatus());
+    }
+
+    @Test
+    void updateOrderStatus_ShouldRestoreStock_WhenCancelling() {
+        Product product = createTestProduct(1L, 5);
+        OrderItem orderItem = OrderItem.builder()
+                .id(1L)
+                .product(product)
+                .quantity(2)
+                .price(BigDecimal.valueOf(19.99))
+                .build();
+        Order order = Order.builder()
+                .id(1L)
+                .orderNumber("ORD-TEST")
+                .user(createTestUser())
+                .status(OrderStatus.PENDING)
+                .totalAmount(BigDecimal.valueOf(39.98))
+                .shippingAddress("123 Test St")
+                .orderItems(new ArrayList<>(List.of(orderItem)))
+                .build();
+
+        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        OrderResponse response = orderService.updateOrderStatus(1L, OrderStatus.CANCELLED);
+
+        assertEquals(OrderStatus.CANCELLED.name(), response.getStatus());
+        assertEquals(7, product.getStockQuantity());
+        verify(productRepository).save(product);
+    }
+
+    @Test
+    void updateOrderStatus_ShouldThrow_WhenReopeningCancelledOrder() {
+        Order order = Order.builder()
+                .id(1L)
+                .orderNumber("ORD-TEST")
+                .user(createTestUser())
+                .status(OrderStatus.CANCELLED)
+                .totalAmount(BigDecimal.valueOf(19.99))
+                .shippingAddress("123 Test St")
+                .orderItems(new ArrayList<>())
+                .build();
+
+        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+
+        assertThrows(BadRequestException.class,
+                () -> orderService.updateOrderStatus(1L, OrderStatus.CONFIRMED));
+        verify(orderRepository, never()).save(any());
+    }
+
+    @Test
+    void updateOrderStatus_ShouldNotRestoreStock_WhenAlreadyCancelled() {
+        Product product = createTestProduct(1L, 5);
+        OrderItem orderItem = OrderItem.builder()
+                .id(1L)
+                .product(product)
+                .quantity(2)
+                .price(BigDecimal.valueOf(19.99))
+                .build();
+        Order order = Order.builder()
+                .id(1L)
+                .orderNumber("ORD-TEST")
+                .user(createTestUser())
+                .status(OrderStatus.CANCELLED)
+                .totalAmount(BigDecimal.valueOf(39.98))
+                .shippingAddress("123 Test St")
+                .orderItems(new ArrayList<>(List.of(orderItem)))
+                .build();
+
+        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+
+        OrderResponse response = orderService.updateOrderStatus(1L, OrderStatus.CANCELLED);
+
+        assertEquals(OrderStatus.CANCELLED.name(), response.getStatus());
+        assertEquals(5, product.getStockQuantity());
+        verify(productRepository, never()).save(any());
     }
 
     @Test

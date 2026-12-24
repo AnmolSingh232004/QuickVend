@@ -124,7 +124,8 @@ public class AdminController {
             if (resource.exists() && resource.isReadable()) {
                 String contentType = filename.endsWith(".png") ? "image/png" :
                                     filename.endsWith(".jpg") || filename.endsWith(".jpeg") ? "image/jpeg" :
-                                    filename.endsWith(".gif") ? "image/gif" : "application/octet-stream";
+                                    filename.endsWith(".gif") ? "image/gif" :
+                                    filename.endsWith(".webp") ? "image/webp" : "application/octet-stream";
                 return ResponseEntity.ok()
                         .contentType(MediaType.parseMediaType(contentType))
                         .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + filename + "\"")

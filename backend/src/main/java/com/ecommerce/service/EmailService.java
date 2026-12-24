@@ -37,10 +37,10 @@ public class EmailService {
 
             String html = "<h2>Thank you for your order!</h2>"
                     + "<p>Order Number: <strong>" + order.getOrderNumber() + "</strong></p>"
-                    + "<p>Total: $" + order.getTotalAmount() + "</p>"
+                    + "<p>Total: Rs." + order.getTotalAmount() + "</p>"
                     + "<p>Shipping to: " + order.getShippingAddress() + "</p>"
                     + "<p>Status: " + order.getStatus() + "</p>"
-                    + "<br/><p>ShopHub Team</p>";
+                    + "<br/><p>QuickVend Team</p>";
 
             helper.setText(html, true);
             mailSender.send(message);
