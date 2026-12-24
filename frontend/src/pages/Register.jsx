@@ -3,6 +3,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { Link, useNavigate } from 'react-router-dom';
 import { register, clearError } from '../store/slices/authSlice';
 import { isTokenValid } from '../utils';
+import { ensureBackendReady } from '../api/backendWake';
 
 export default function Register() {
   const [form, setForm] = useState({ name: '', email: '', password: '' });
@@ -12,6 +13,7 @@ export default function Register() {
 
   useEffect(() => { dispatch(clearError()); }, [dispatch]);
   useEffect(() => { if (token && isTokenValid(token)) navigate('/'); }, [token, navigate]);
+  useEffect(() => { ensureBackendReady().catch(() => {}); }, []);
 
   const handleSubmit = (e) => {
     e.preventDefault();

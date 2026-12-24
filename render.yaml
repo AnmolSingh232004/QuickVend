@@ -3,10 +3,11 @@ services:
     name: quickvend-backend
     env: docker
     dockerfilePath: ./backend/Dockerfile
+    healthCheckPath: /api/health
     envVars:
       - key: SPRING_DATASOURCE_URL
-        # Set this to: jdbc:postgresql://<host>:<port>/<dbname>
-        # Get values from Render PostgreSQL dashboard
+        # Set this to: jdbc:postgresql://<host>:<port>/<dbname>?sslmode=require
+        # Use the connection details from your Aiven PostgreSQL service
         sync: false
       - key: SPRING_DATASOURCE_USERNAME
         sync: false
@@ -14,8 +15,3 @@ services:
         sync: false
       - key: JWT_EXPIRATION_MS
         value: 86400000
-
-  - type: postgresql
-    name: quickvend-db
-    plan: free
-    ipAllowList: []

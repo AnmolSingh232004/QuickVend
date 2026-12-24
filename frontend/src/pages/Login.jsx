@@ -3,6 +3,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { Link, useNavigate } from 'react-router-dom';
 import { login, clearError } from '../store/slices/authSlice';
 import { isTokenValid } from '../utils';
+import { ensureBackendReady } from '../api/backendWake';
 
 const DEMO_ACCOUNTS = [
   { role: 'Admin', email: 'admin@shop.com', password: 'admin123', style: 'purple' },
@@ -17,6 +18,7 @@ export default function Login() {
 
   useEffect(() => { dispatch(clearError()); }, [dispatch]);
   useEffect(() => { if (token && isTokenValid(token)) navigate('/'); }, [token, navigate]);
+  useEffect(() => { ensureBackendReady().catch(() => {}); }, []);
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -33,8 +35,8 @@ export default function Login() {
       <h1 className="text-2xl font-bold text-center mb-6 dark:text-gray-100">Login</h1>
 
       <div className="bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-700 rounded-lg p-3 mb-4 text-sm text-yellow-800 dark:text-yellow-200">
-        ⏳ The backend runs on a free tier and may take ~1 minute to wake up (cold start).
-        If login seems stuck, wait a moment and try again.
+        ⏳ The backend runs on a free tier and sleeps when idle. This page wakes it
+        automatically — after a long idle period the first load can take 1–2 minutes.
       </div>
 
       {error && <p className="text-red-500 text-center mb-4">{error}</p>}
@@ -51,7 +53,7 @@ export default function Login() {
         </div>
         <button type="submit" disabled={loading}
           className="w-full bg-indigo-600 text-white py-2 rounded-lg hover:bg-indigo-700 disabled:opacity-50">
-          {loading ? 'Logging in... (backend may be waking up)' : 'Login'}
+          {loading ? 'Logging in...' : 'Login'}
         </button>
         <p className="text-center text-sm text-gray-600 dark:text-gray-400">
           Don't have an account? <Link to="/register" className="text-indigo-600">Register</Link>

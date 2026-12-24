@@ -68,10 +68,19 @@ npm run dev
 ## Deployment
 
 - **Frontend** → Vercel (auto-deploys from GitHub)
-- **Backend** → Render (Docker, auto-deploys from GitHub)
-- **Database** → Render PostgreSQL (free tier)
+- **Backend** → Render (Docker, free tier, auto-deploys from GitHub)
+- **Database** → Aiven PostgreSQL (free tier)
 
-> **Note:** Render's free tier sleeps after 15 min idle. First request after sleep takes ~30s to wake.
+> **Cold starts:** Render's free tier sleeps after 15 min without traffic. The frontend wakes it
+> automatically: `index.html` pings `GET /api/health` on the Render backend directly as soon as the
+> page opens (bypassing Vercel's 120s proxy timeout), shows a "Waking up the server…" screen, and
+> keeps retrying until the backend is up. API calls made after a long idle period (e.g. login) wait
+> for the same wake-up and retry automatically. The backend URL used for the wake probe is
+> `https://quickvend-backend.onrender.com`, defined in `frontend/index.html`.
+>
+> **Aiven free tier:** Aiven may power off free PostgreSQL services after inactivity. A powered-off
+> database does not auto-wake — open the Aiven console and click **Power on** if the wake screen
+> reports that the database is unreachable.
 
 ## Project Structure
 
